@@ -7,7 +7,7 @@ import { Icon } from "@iconify/react";
 import { DeviceControl } from "./Device.tsx";
 import { Batteries } from "./Batteries.tsx";
 import { colours, glass, gridOf, sectionTitle, tinted, Empty } from "./ui.tsx";
-import { ALARM_SENSORS, OPENINGS, PRESENCE, SECURITY, securityIssues, type Placed, type StateLite } from "./model.ts";
+import { ALARM_SENSORS, OPENINGS, PRESENCE, SECURITY, isGuarded, securityIssues, type Placed, type StateLite } from "./model.ts";
 import { language, t } from "./i18n.ts";
 import type { Wall } from "./useWall.ts";
 
@@ -15,10 +15,10 @@ type Group = [keyof ReturnType<typeof t>, string, (p: Placed, states: Record<str
 const classOf = (p: Placed, states: Record<string, StateLite>) => String(states[p.primary]?.attributes.device_class ?? "");
 
 const GROUPS: Group[] = [
-  ["locks", "mdi:lock", (p) => p.domain === "lock"],
+  ["locks", "mdi:lock", (p, s) => p.domain === "lock" || (p.domain === "binary_sensor" && classOf(p, s) === "lock")],
   ["alarm", "mdi:shield-home", (p) => p.domain === "alarm_control_panel"],
   ["alarms", "mdi:smoke-detector", (p, s) => p.domain === "binary_sensor" && ALARM_SENSORS.has(classOf(p, s))],
-  ["openings", "mdi:door", (p, s) => p.domain === "binary_sensor" && OPENINGS.has(classOf(p, s))],
+  ["openings", "mdi:door", (p, s) => (p.domain === "binary_sensor" && OPENINGS.has(classOf(p, s))) || (p.domain === "cover" && isGuarded(p.primary, s[p.primary]))],
   ["presence", "mdi:motion-sensor", (p, s) => p.domain === "binary_sensor" && PRESENCE.has(classOf(p, s))],
   ["cameras", "mdi:cctv", (p) => p.domain === "camera"],
 ];

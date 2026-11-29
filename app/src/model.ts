@@ -74,6 +74,13 @@ export const PRESENCE = new Set(["motion", "occupancy", "presence"]);
 export const SECURITY_SENSORS = new Set([...OPENINGS, ...PRESENCE, ...ALARM_SENSORS, "lock"]);
 export const READING_SENSORS = new Set(["temperature", "humidity", "carbon_dioxide", "pm25", "pm10", "volatile_organic_compounds"]);
 export const TOGGLE_DOMAINS = new Set(["light", "switch", "fan", "cover", "valve", "humidifier"]);
+/** Covers that let someone in: opening one is asked about first, as unlocking a lock is. */
+export const GUARDED_COVERS = new Set(["garage", "gate", "door"]);
+/** A garage door, gate or door cover, or any valve (water or gas): never worked by one touch. */
+export function isGuarded(entityId: string, state: StateLite | undefined): boolean {
+  const domain = domainOf(entityId);
+  return domain === "valve" || (domain === "cover" && GUARDED_COVERS.has(String(state?.attributes.device_class ?? "")));
+}
 /** What a person works from a tile: a device with more than one of these gets a tile for each. */
 export const CONTROL_DOMAINS = new Set([
   "climate", "light", "cover", "fan", "lock", "alarm_control_panel", "camera", "media_player", "vacuum", "lawn_mower",
@@ -97,7 +104,7 @@ export function isShown(reg: EntityRegLite, state: StateLite | undefined): boole
 
 export function isSecurity(entityId: string, state: StateLite | undefined): boolean {
   const domain = domainOf(entityId);
-  if (SECURITY_DOMAINS.has(domain)) return true;
+  if (SECURITY_DOMAINS.has(domain) || isGuarded(entityId, state)) return true;
   return domain === "binary_sensor" && SECURITY_SENSORS.has(String(state?.attributes.device_class ?? ""));
 }
 
@@ -191,9 +198,12 @@ export function place(input: PlaceInput): Placed[] {
       const reg = entities[primary];
       const areaId = (reg?.area_id || device?.area_id || null) as string | null;
       const name = parts.length > 1 ? entityName(reg, states[primary], device) : deviceName(device, states[primary], primary);
-      const security = partIds.some((id) => isSecurity(id, states[id])) && rank(primary) >= DOMAIN_ORDER.indexOf("lock");
-      // labels on the device and on any of this tile's entities
-      const fromLabel = wallTab([...new Set([...(device?.labels ?? []), ...partIds.flatMap((id) => entities[id]?.labels ?? [])])]);
+      const security = isGuarded(primary, states[primary])
+        || (partIds.some((id) => isSecurity(id, states[id])) && rank(primary) >= DOMAIN_ORDER.indexOf("lock"));
+      // a wall label on one of this tile's own entities wins over the device's: that is how one tile of a two-control
+      // device lives somewhere else than its neighbour
+      const ownLabels = wallTab([...new Set(partIds.flatMap((id) => entities[id]?.labels ?? []))]);
+      const fromLabel = ownLabels.length ? ownLabels : wallTab(device?.labels ?? []);
       let tab: string | null;
       let why: Why;
       if (fromLabel.includes(HIDDEN)) {
@@ -348,11 +358,12 @@ export function pickWeather(states: Record<string, StateLite>, entities: Record<
   return inHouse ?? ids[0];
 }
 
-export type BinaryWord = "open" | "closed" | "detected" | "clear" | "wet" | "dry" | "unsafe" | "safe" | "tampering" | "on" | "off";
+export type BinaryWord = "locked" | "unlocked" | "open" | "closed" | "detected" | "clear" | "wet" | "dry" | "unsafe" | "safe" | "tampering" | "on" | "off";
 
 /** A binary sensor's state in words by its class, as Home Assistant says it: a door is Open or Closed, not On. */
 export function binaryWord(deviceClass: unknown, on: boolean): BinaryWord {
   const dc = String(deviceClass ?? "");
+  if (dc === "lock") return on ? "unlocked" : "locked";          // Home Assistant's lock class: on means unlocked
   if (OPENINGS.has(dc)) return on ? "open" : "closed";
   if (dc === "moisture") return on ? "wet" : "dry";
   if (dc === "safety") return on ? "unsafe" : "safe";
@@ -376,11 +387,14 @@ export function securityIssues(items: Placed[], states: Record<string, StateLite
       if (domain === "lock") {
         if (st.state === "unlocked" || st.state === "open") out.push({ kind: "unlocked", name: p.name });
         else if (st.state === "jammed") out.push({ kind: "jammed", name: p.name });
+      } else if (domain === "cover" && isGuarded(id, st) && (st.state === "open" || st.state === "opening")) {
+        out.push({ kind: "open", name: p.name });          // an open water valve is normal, so valves are not counted
       } else if (domain === "alarm_control_panel" && st.state === "triggered") {
         out.push({ kind: "triggered", name: p.name });
       } else if (domain === "binary_sensor" && st.state === "on") {
         const dc = String(st.attributes.device_class ?? "");
-        if (OPENINGS.has(dc)) out.push({ kind: "open", name: p.name });
+        if (dc === "lock") out.push({ kind: "unlocked", name: p.name });
+        else if (OPENINGS.has(dc)) out.push({ kind: "open", name: p.name });
         else if (ALARM_SENSORS.has(dc)) out.push({ kind: dc as IssueKind, name: p.name });
       }
     }

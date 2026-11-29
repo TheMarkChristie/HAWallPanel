@@ -1,8 +1,8 @@
 """Preview the wall against a live Home Assistant, before it is released: runs the app's dev server locally, opens it in
-Edge (headless) signed in with the long-lived token from V:\\PCF\\HomeAssistant\\.env (written into the browser's storage
+Edge (headless) signed in with the long-lived token from the house's settings file (written into the browser's storage
 only, never into a file or the build), clicks through every tab and saves a screenshot of each.
 
-  python scripts/preview.py [--size 1280x800] [--cpu 1] [--tabs "Entrance floor,Lower floor,Tasks,Security"]
+  python scripts/preview.py --house norway [--size 1280x800] [--cpu 1] [--tabs "Entrance floor,Lower floor,Tasks,Security"]
 
 Reads only: nothing is clicked except the tab buttons. Screenshots land in scripts/preview_<tab>.png (gitignored).
 """
@@ -19,13 +19,16 @@ from playwright.sync_api import sync_playwright
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(os.path.dirname(HERE), "app")
-ENV = r"V:\PCF\HomeAssistant\.env"
+ENV_DIR = os.environ.get("WALL_ENV_DIR") or os.path.join(os.path.dirname(os.path.dirname(HERE)), "HomeAssistant")
 PORT = 5199
 
 
-def env():
+def env(house):
+    path = os.path.join(ENV_DIR, ".env" if house == "norway" else ".env." + house)
+    if not os.path.exists(path):
+        sys.exit("no settings file at %s (set WALL_ENV_DIR)" % path)
     out = {}
-    for line in open(ENV, encoding="utf-8"):
+    for line in open(path, encoding="utf-8"):
         if "=" in line and not line.startswith("#"):
             k, v = line.strip().split("=", 1)
             out[k] = v.strip().strip('"')
@@ -44,6 +47,7 @@ def wait_port(port, seconds=60):
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--house", required=True, choices=["norway", "scotland"], help="the house to preview against: never assumed")
     ap.add_argument("--size", default="1280x800")
     ap.add_argument("--cpu", type=float, default=1)
     ap.add_argument("--tabs", default="")
@@ -51,7 +55,7 @@ def main():
     ap.add_argument("--room", default="", help="also open this room on the first tab and screenshot it")
     ap.add_argument("--edit", action="store_true", help="also open Edit and screenshot it (nothing is changed)")
     a = ap.parse_args()
-    e = env()
+    e = env(a.house)
     base = e["HA_URL"].rstrip("/")
     with open(os.path.join(APP, ".env.development.local"), "w", encoding="utf-8") as fh:
         fh.write("VITE_HA_URL=%s\n" % base)        # the address only; the token stays out of every file
@@ -111,7 +115,8 @@ def main():
                 print("edit             %s  devices listed=%s" % (out, rows))
             browser.close()
         token = e["HA_TOKEN"]
-        shown = [x.replace(token, "<token>") for x in errors if "favicon" not in x]
+        host = re.sub(r"^https?://", "", base).split("/")[0]
+        shown = [x.replace(token, "<token>").replace(host, "<house address>") for x in errors if "favicon" not in x]
         print("browser errors:", len(shown))
         for x in shown[:12]:
             print("  ", x[:300])

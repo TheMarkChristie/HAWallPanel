@@ -7,7 +7,7 @@ import { useHass } from "@hakit/core";
 import { callService } from "home-assistant-js-websocket";
 import { AlarmCard, CameraCard, ClimateCard, SensorCard, VacuumCard } from "@hakit/components";
 import { colours, glass, iconFor, tinted, Sheet, RoundButton, notify } from "./ui.tsx";
-import { binaryWord, domainOf, TOGGLE_DOMAINS, type Placed, type StateLite } from "./model.ts";
+import { binaryWord, domainOf, isGuarded, TOGGLE_DOMAINS, type Placed, type StateLite } from "./model.ts";
 import { t } from "./i18n.ts";
 
 // the kit types entity ids from a generated list; this dashboard is generic, so ids are plain strings
@@ -70,6 +70,8 @@ export const DeviceControl = memo(function DeviceControl(props: TileProps) {
     case "camera": return <CameraCard {...common} name={name} view="poster" />;
     case "alarm_control_panel": return <AlarmCard {...common} title={name} />;
     case "lock": return <LockTile {...props} />;
+    case "cover":
+    case "valve": return isGuarded(item.primary, props.states[item.primary]) ? <GuardedTile {...props} /> : <ToggleTile {...props} />;
     case "sensor": return <SensorCard {...common} title={name} />;
     default: return <ToggleTile {...props} />;
   }
@@ -145,6 +147,45 @@ export function LockTile({ item, states, room, title }: TileProps) {
         <div css={css`display: flex; gap: 12px; justify-content: flex-end; padding: 8px 0;`}>
           <button data-autofocus css={buttonCss(false)} onClick={() => setAsk(false)}>{t().cancel}</button>
           <button css={buttonCss(true)} onClick={() => { setAsk(false); void call("lock", "unlock", item.primary); }}>{t().unlock}</button>
+        </div>
+      </Sheet>
+    </>
+  );
+}
+
+/** A garage door, gate or valve: opening it asks first. Closing a door or gate is done at once; a valve asks both ways,
+ *  because shutting off the water or gas is as much a surprise as turning it on. */
+export function GuardedTile({ item, states, room, title }: TileProps) {
+  const name = title ?? item.name;
+  const [ask, setAsk] = useState<"" | "open" | "close">("");
+  const st = states[item.primary];
+  const domain = item.domain;
+  const open = st?.state === "open" || st?.state === "opening";
+  const tap = () => {
+    if (!st || st.state === "unavailable") return;
+    if (!open) setAsk("open");
+    else if (domain === "valve") setAsk("close");
+    else void call(domain, `close_${domain}`, item.primary);
+  };
+  const go = () => { const how = ask; setAsk(""); if (how) void call(domain, `${how}_${domain}`, item.primary); };
+  const tone = open && domain === "cover" ? colours.bad : open ? colours.accent : colours.good;
+  return (
+    <>
+      <button onClick={tap} css={[glass, tinted(tone), css`
+        width: 100%; min-height: 128px; padding: 14px 16px; text-align: left; color: ${colours.text}; cursor: pointer; font: inherit;
+        display: flex; flex-direction: column; justify-content: space-between; gap: 10px;
+        &:active { transform: scale(0.97); } &:focus-visible { outline: 2px solid ${colours.accent}; outline-offset: 2px; }
+      `]}>
+        <Icon icon={(st?.attributes.icon as string | undefined) || iconFor(domain, st?.attributes.device_class, open)} width={36} css={css`color: ${tone};`} />
+        <div>
+          <div css={css`font-weight: 650; font-size: 15px;`}>{name}</div>
+          <div css={css`color: ${colours.muted}; font-size: 13px;`}>{stateText(st)}{room ? ` · ${room}` : ""}</div>
+        </div>
+      </button>
+      <Sheet open={ask !== ""} title={ask === "close" ? t().closeAsk(name) : t().openAsk(name)} onClose={() => setAsk("")} width={460}>
+        <div css={css`display: flex; gap: 12px; justify-content: flex-end; padding: 8px 0;`}>
+          <button data-autofocus css={buttonCss(false)} onClick={() => setAsk("")}>{t().cancel}</button>
+          <button css={buttonCss(true)} onClick={go}>{ask === "close" ? t().doClose : t().doOpen}</button>
         </div>
       </Sheet>
     </>

@@ -10,6 +10,7 @@ version and the integration's must match: the page reloads itself when Home Assi
 import gzip
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,7 +20,10 @@ ROOT = os.path.dirname(HERE)
 APP = os.path.join(ROOT, "app")
 WWW = os.path.join(ROOT, "custom_components", "wall_panel", "www")
 MANIFEST = os.path.join(ROOT, "custom_components", "wall_panel", "manifest.json")
-ENV = r"V:\PCF\HomeAssistant\.env"
+# the house tools' settings files, one a house: the folder beside this one, or WALL_ENV_DIR
+ENV_DIR = os.environ.get("WALL_ENV_DIR") or os.path.join(os.path.dirname(ROOT), "HomeAssistant")
+ENV_FILES = (".env", ".env.scotland")
+SECRET_KEY = ("TOKEN", "URL", "URL_LOCAL", "URL_NABU", "SECRET", "KEY", "PASSWORD", "CLIENT_ID")
 COMPRESS_OVER = 10_000
 
 try:
@@ -35,15 +39,27 @@ def run(cmd):
         sys.exit("failed: %s" % cmd)
 
 
-def secrets():
+def secrets(folder=ENV_DIR, files=ENV_FILES):
+    """Every private value in every house's settings file, as (label, value). A missing first file, or nothing to look
+    for, stops the build: a check with nothing to compare used to report a pass (28 Nov 2026 review, Q3-4)."""
     out = []
-    if os.path.exists(ENV):
-        for line in open(ENV, encoding="utf-8"):
-            if "=" in line and not line.startswith("#"):
+    if not os.path.exists(os.path.join(folder, files[0])):
+        sys.exit("STOPPED: %s is not there, so the build cannot be checked for private values (set WALL_ENV_DIR)" % os.path.join(folder, files[0]))
+    for name in files:
+        path = os.path.join(folder, name)
+        if not os.path.exists(path):
+            continue
+        for line in open(path, encoding="utf-8"):
+            if "=" in line and not line.lstrip().startswith("#"):
                 k, v = line.strip().split("=", 1)
-                v = v.strip().strip('"')
-                if k in ("HA_TOKEN", "HA_URL", "MS365_CLIENT_SECRET") and len(v) > 8:
-                    out.append((k, v.rstrip("/")))
+                v = v.strip().strip('"').rstrip("/")
+                if k.endswith(SECRET_KEY) and len(v) > 8:
+                    out.append(("%s (%s)" % (k, name), v))
+                    host = re.sub(r"^https?://", "", v).split("/")[0].split(":")[0]
+                    if "URL" in k and len(host) > 8:                # the address without its https:// counts too
+                        out.append(("%s host (%s)" % (k, name), host))
+    if not any("TOKEN" in k for k, _v in out):
+        sys.exit("STOPPED: no token found in the settings files, so there is nothing to check the build against")
     return out
 
 
@@ -69,6 +85,7 @@ def main():
     integration_version = json.load(open(MANIFEST, encoding="utf-8"))["version"]
     if app_version != integration_version:
         sys.exit("app/package.json says %s and the manifest %s: make them the same" % (app_version, integration_version))
+    checks = secrets()                                       # before anything is built or replaced
     run("node --test src/model.test.ts src/reload.test.ts")
     run("node scripts/icons.mjs")
     run("npx tsc -p tsconfig.json")
@@ -78,7 +95,6 @@ def main():
         shutil.rmtree(WWW)
     shutil.copytree(dist, WWW)
     found = []
-    checks = secrets()
     for folder, _dirs, files in os.walk(WWW):
         for name in files:
             data = open(os.path.join(folder, name), "rb").read()
@@ -91,9 +107,9 @@ def main():
     packed = compress(os.path.join(WWW, "assets"))
     run("node --test src/privacy.test.ts")     # reads the copy just made
     size = sum(os.path.getsize(os.path.join(f, n)) for f, _d, ns in os.walk(WWW) for n in ns if not n.endswith((".gz", ".br")))
-    print("built %s into %s: %d files, %.1f MB, %d compressed copies%s, no token or fixed address inside" % (
+    print("built %s into %s: %d files, %.1f MB, %d compressed copies%s, none of %d private values inside" % (
         app_version, WWW, sum(1 for _f, _d, ns in os.walk(WWW) for n in ns if not n.endswith((".gz", ".br"))), size / 1e6, packed,
-        "" if brotli else " (gzip only: no brotli module)"))
+        "" if brotli else " (gzip only: no brotli module)", len(checks)))
 
 
 if __name__ == "__main__":

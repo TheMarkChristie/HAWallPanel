@@ -86,7 +86,31 @@ export function useWall(): Wall {
       }
     }
     const isWall = (id: string) => (known[id]?.name ?? "").trim().toLowerCase().startsWith(LABEL_PREFIX);
-    if (item.deviceId) {
+    // a device with more than one tile: this tile's choice goes on its own main entity, so that its neighbours stay put
+    const siblings = item.deviceId ? placed.filter((p) => p.deviceId === item.deviceId && p.key !== item.key) : [];
+    const write = async (id: string, ids: string[]) => {
+      await connection.sendMessagePromise({ type: "config/entity_registry/update", entity_id: id, labels: ids });
+    };
+    if (item.deviceId && siblings.length) {
+      const device = devices[item.deviceId];
+      const onDevice = (device?.labels ?? []).filter(isWall);
+      if (onDevice.length) {
+        // a label the whole device carries from before moves to each other tile, and then comes off the device
+        for (const other of siblings) {
+          if (!other.entities.some((id) => (entities[id]?.labels ?? []).some(isWall))) {
+            await write(other.primary, [...(entities[other.primary]?.labels ?? []), ...onDevice]);
+          }
+        }
+        await connection.sendMessagePromise({
+          type: "config/device_registry/update", device_id: item.deviceId, labels: relabel(device?.labels ?? [], null, known, null),
+        });
+      }
+      for (const id of item.entities) {
+        const current = entities[id]?.labels ?? [];
+        if (id === item.primary) await write(id, relabel(current, target, known, labelId));
+        else if (current.some(isWall)) await write(id, relabel(current, null, known, null));
+      }
+    } else if (item.deviceId) {
       const device = devices[item.deviceId];
       await connection.sendMessagePromise({
         type: "config/device_registry/update", device_id: item.deviceId, labels: relabel(device?.labels ?? [], target, known, labelId),
@@ -105,7 +129,7 @@ export function useWall(): Wall {
       });
     }
     await loadLabels();
-  }, [connection, labels, tabs, devices, entities, loadLabels]);
+  }, [connection, labels, tabs, devices, entities, placed, loadLabels]);
 
   return {
     tabs, placed, labels, assign, weather,

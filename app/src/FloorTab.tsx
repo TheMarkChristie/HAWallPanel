@@ -9,7 +9,7 @@ import { WeatherPanel } from "./Weather.tsx";
 import { call, DeviceControl, isOn } from "./Device.tsx";
 import { Batteries } from "./Batteries.tsx";
 import { colours, glass, gridOf, iconFor, RoundButton, sectionTitle, tinted, Empty, Sheet } from "./ui.tsx";
-import { readingsByArea, roomIcon, roomless, roomsOf, shortName, TOGGLE_DOMAINS, type Room, type StateLite } from "./model.ts";
+import { readingsByArea, roomIcon, roomless, roomsOf, shortName, TOGGLE_DOMAINS, type Room, type StateLite, isGuarded } from "./model.ts";
 import { language, t } from "./i18n.ts";
 import type { Wall } from "./useWall.ts";
 
@@ -119,7 +119,7 @@ const RoomTile = memo(function RoomTile({ room, states, onOpen }: TileProps) {
               <RoundButton key={i.key} title={words.onOff(shortName(i.name, room.area.name), on)} on={on}
                 tone={i.domain === "light" ? colours.warm : colours.accent}
                 icon={(st?.attributes.icon as string | undefined) || iconFor(i.domain, st?.attributes.device_class, on)}
-                onClick={() => (TOGGLE_DOMAINS.has(i.domain) ? void call(i.domain, "toggle", i.primary) : open())} />
+                onClick={() => (TOGGLE_DOMAINS.has(i.domain) && !isGuarded(i.primary, st) ? void call(i.domain, "toggle", i.primary) : open())} />
             );
           })}
           {others > 0 && <RoundButton icon="mdi:dots-horizontal" title={words.moreIn(others, room.area.name)} badge={others} onClick={open} />}

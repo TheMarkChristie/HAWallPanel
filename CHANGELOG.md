@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.2
+
+- **Garage doors, gates, door covers and valves ask first.** They are no longer worked by one touch, they live on the
+  Security tab, and an open one is counted in the banner. Other covers (blinds, curtains) work as before.
+- **A lock-status sensor** reads Locked or Unlocked, sits with the locks and is counted when unlocked.
+- **In Edit, one tile of a device with two controls** (a fan with a light, a two-gang switch) can be moved or hidden on
+  its own. A wall label on a tile's own entity now wins over a label on its device.
+- **The build's check for private values works again:** it read a settings file that no longer existed and still said
+  nothing private was inside. It now stops when it has nothing to check against, and checks every house's values.
+  The preview script takes the house on the command line and masks the house's address in what it prints.
+
 ## 0.2.1 (29 November 2026)
 
 A code review found these. Each fix has a test that fails without it.

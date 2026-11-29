@@ -2,9 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  buildTabs, place, roomsOf, readings, initialsFor, tabOfLabel, relabel, shortName, decodeEntities, roomIcon, SECURITY, TASKS, HIDDEN,
-  roomless, pickWeather, securityIssues, binaryWord, tabNamed, shownKey,
-  type PlaceInput,
+  buildTabs, place, roomsOf, readings, initialsFor, tabOfLabel, relabel, shortName, decodeEntities, roomIcon, SECURITY, TASKS, HIDDEN, roomless, pickWeather, securityIssues, binaryWord, tabNamed, shownKey, type PlaceInput, isGuarded,
 } from "./model.ts";
 
 const floors = [
@@ -290,3 +288,46 @@ test("where devices live is worked out again only when what it reads changes", (
   delete rest["sensor.hall_t"];
   assert.notEqual(shownKey(input.entities, rest), before, "an entity going is");
 });
+
+test("a garage door asks first: it goes to Security, is counted when open, and is not a quick toggle (Q3-3)", () => {
+  const tabs = buildTabs([{ floor_id: "ground", name: "Ground floor", level: 0, icon: null }]);
+  const states = {
+    "cover.garage_door": { entity_id: "cover.garage_door", state: "open", attributes: { device_class: "garage" } },
+    "cover.blind": { entity_id: "cover.blind", state: "open", attributes: { device_class: "blind" } },
+    "valve.water": { entity_id: "valve.water", state: "open", attributes: { device_class: "water" } },
+  };
+  const reg = (entity_id: string) => ({ entity_id, area_id: "hall", device_id: null, labels: [], hidden: false, entity_category: null, platform: "x" });
+  const items = place({ tabs, areas: { hall: { area_id: "hall", name: "Hall", floor_id: "ground", icon: null } } as never, devices: {},
+    entities: { "cover.garage_door": reg("cover.garage_door"), "cover.blind": reg("cover.blind"), "valve.water": reg("valve.water") } as never,
+    states: states as never, labels: {} });
+  const by = Object.fromEntries(items.map((i) => [i.primary, i]));
+  assert.equal(by["cover.garage_door"].tab, SECURITY);
+  assert.equal(by["valve.water"].tab, SECURITY);
+  assert.equal(by["cover.blind"].tab, "ground");
+  assert.equal(isGuarded("cover.blind", states["cover.blind"] as never), false);
+  assert.deepEqual(securityIssues(items.filter((i) => i.tab === SECURITY), states as never).map((i) => i.kind), ["open"]);
+});
+
+test("a lock-status sensor reads Locked or Unlocked and counts when unlocked (Q3-6)", () => {
+  assert.equal(binaryWord("lock", true), "unlocked");
+  assert.equal(binaryWord("lock", false), "locked");
+  const item = { key: "a", deviceId: null, name: "Side door", areaId: "hall", entities: ["binary_sensor.side"], primary: "binary_sensor.side",
+    domain: "binary_sensor", security: true, tab: SECURITY, why: "type" as const };
+  const state = (v: string) => ({ "binary_sensor.side": { entity_id: "binary_sensor.side", state: v, attributes: { device_class: "lock" } } });
+  assert.deepEqual(securityIssues([item], state("on") as never), [{ kind: "unlocked", name: "Side door" }]);
+  assert.deepEqual(securityIssues([item], state("off") as never), []);
+});
+
+test("one tile of a two-control device moves alone: its own wall label wins over the device's (Q3-5)", () => {
+  const tabs = buildTabs([{ floor_id: "ground", name: "Ground floor", level: 0, icon: null }]);
+  const reg = (entity_id: string, labels: string[]) => ({ entity_id, area_id: "hall", device_id: "fan1", labels, hidden: false, entity_category: null, platform: "x" });
+  const states = { "light.fan_light": { entity_id: "light.fan_light", state: "off", attributes: {} }, "fan.ceiling": { entity_id: "fan.ceiling", state: "off", attributes: {} } };
+  const input = (deviceLabels: string[], lightLabels: string[]) => ({ tabs, areas: { hall: { area_id: "hall", name: "Hall", floor_id: "ground", icon: null } } as never,
+    devices: { fan1: { id: "fan1", name: "Ceiling fan", name_by_user: null, area_id: "hall", labels: deviceLabels, disabled_by: null } } as never,
+    entities: { "light.fan_light": reg("light.fan_light", lightLabels), "fan.ceiling": reg("fan.ceiling", []) } as never, states: states as never,
+    labels: { hide: { label_id: "hide", name: "Wall: Hidden" } } as never });
+  const tabsOf = (items: ReturnType<typeof place>) => Object.fromEntries(items.map((i) => [i.primary, i.tab]));
+  assert.deepEqual(tabsOf(place(input([], ["hide"]))), { "light.fan_light": null, "fan.ceiling": "ground" });
+  assert.deepEqual(tabsOf(place(input(["hide"], []))), { "light.fan_light": null, "fan.ceiling": null });
+});
+
